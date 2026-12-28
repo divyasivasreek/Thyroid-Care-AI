@@ -291,17 +291,19 @@ if question:
         "role": "assistant",
         "content": answer
     })
+
+import streamlit as st
+import re
+from pypdf import PdfReader
+
 st.subheader("Upload Your Thyroid Blood Report")
 
 uploaded_file = st.file_uploader(
-    "Upload your blood report (PDF)",
+    "Upload your thyroid report",
     type=["pdf"]
 )
 
 if uploaded_file is not None:
-    st.success("PDF uploaded successfully!")
-
-    from pypdf import PdfReader
 
     pdf_reader = PdfReader(uploaded_file)
 
@@ -310,8 +312,37 @@ if uploaded_file is not None:
     for page in pdf_reader.pages:
         report_text += page.extract_text() or ""
 
-    st.text_area(
-        "Extracted Report Content",
-        report_text,
-        height=250
-    )
+    st.success("PDF uploaded successfully!")
+
+    # Extract thyroid test values
+    test_names = ["TSH", "FT3", "FT4", "T3", "T4"]
+
+    results = {}
+
+    for test in test_names:
+
+        pattern = (
+            r"\b" + test +
+            r"\b\s*[:\-]?\s*"
+            r"([0-9]+(?:\.[0-9]+)?)"
+        )
+
+        match = re.search(
+            pattern,
+            report_text,
+            re.IGNORECASE
+        )
+
+        if match:
+            results[test] = match.group(1)
+        else:
+            results[test] = "Not found"
+
+    st.subheader("Extracted Thyroid Values")
+
+    for test, value in results.items():
+        st.write(f"**{test}:** {value}")
+
+    with st.expander("View extracted PDF text"):
+        st.text(report_text)
+
