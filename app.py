@@ -9,120 +9,152 @@ from pypdf import PdfReader
 from sentence_transformers import SentenceTransformer
 from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
 
-# ---------------- PAGE CONFIG ----------------
+
+# --------------------------------
+# 1. PAGE CONFIGURATION
+# --------------------------------
 
 st.set_page_config(
     page_title="Thyroid Care AI",
-    page_icon="🩺"
+    page_icon="🦋",
+    layout="wide"
 )
 
-st.title("🩺 Thyroid Care AI")
-st.caption("AI Assistant for Thyroid Health")
 
-PDF_FOLDER = "medical_docs"
+# --------------------------------
+# 2. CUSTOM UI
+# --------------------------------
 
-# ---------------- LOAD MODELS ----------------
+st.title("🦋 Thyroid Care AI")
+st.subheader("Your AI-Powered Thyroid Health Assistant")
+
+st.write(
+    "Ask questions about thyroid health and "
+    "understand your thyroid reports."
+)
+
+st.divider()
+
+
+# --------------------------------
+# 3. LOAD AI MODELS
+# --------------------------------
 
 @st.cache_resource
-def load_models():
-
-    embedding_model = SentenceTransformer(
+def load_embedding_model():
+    return SentenceTransformer(
         "sentence-transformers/all-MiniLM-L6-v2"
     )
+
+
+@st.cache_resource
+def load_generation_model():
 
     model_name = "google/flan-t5-small"
 
     tokenizer = AutoTokenizer.from_pretrained(model_name)
 
-    llm = AutoModelForSeq2SeqLM.from_pretrained(model_name)
+    model = AutoModelForSeq2SeqLM.from_pretrained(
+        model_name
+    )
 
-    return embedding_model, tokenizer, llm
-
-
-# ---------------- PDF TEXT EXTRACTION ----------------
-
-def extract_pdf_text():
-
-    documents = []
-
-    if not os.path.exists(PDF_FOLDER):
-        return documents
-
-    for filename in os.listdir(PDF_FOLDER):
-
-        if filename.lower().endswith(".pdf"):
-
-            path = os.path.join(PDF_FOLDER, filename)
-
-            reader = PdfReader(path)
-
-            for page_no, page in enumerate(reader.pages):
-
-                text = page.extract_text() or ""
-
-                if text.strip():
-
-                    documents.append({
-                        "text": text,
-                        "source": filename,
-                        "page": page_no + 1
-                    })
-
-    return documents
+    return tokenizer, model
 
 
-# ---------------- TEXT CHUNKING ----------------
+with st.spinner("Loading AI models..."):
+    embedding_model = load_embedding_model()
+    tokenizer, generation_model = load_generation_model()
 
-def create_chunks(documents):
+
+# --------------------------------
+# 4. READ MEDICAL PDF DOCUMENTS
+# --------------------------------
+
+def read_pdf(file_path):
+
+    reader = PdfReader(file_path)
+
+    text = ""
+
+    for page in reader.pages:
+        page_text = page.extract_text()
+
+        if page_text:
+            text += page_text + "\n"
+
+    return text
+
+
+# --------------------------------
+# 5. SPLIT TEXT INTO CHUNKS
+# --------------------------------
+
+def split_text(text, chunk_size=500):
+
+    words = text.split()
 
     chunks = []
 
-    for document in documents:
+    for i in range(0, len(words), chunk_size):
+        chunk = " ".join(words[i:i + chunk_size])
 
-        text = document["text"]
-
-        start = 0
-
-        while start < len(text):
-
-            chunk_text = text[start:start + 900]
-
-            if chunk_text.strip():
-
-                chunks.append({
-                    "text": chunk_text,
-                    "source": document["source"],
-                    "page": document["page"]
-                })
-
-            start += 750
+        if chunk.strip():
+            chunks.append(chunk)
 
     return chunks
 
 
-# ---------------- CREATE FAISS DATABASE ----------------
+# --------------------------------
+# 6. LOAD REFERENCE DOCUMENTS
+# --------------------------------
 
 @st.cache_resource
-def create_vector_database():
+def load_documents():
 
-    embedding_model = SentenceTransformer(
-        "sentence-transformers/all-MiniLM-L6-v2"
+    folder = "medical_docs"
+
+    all_chunks = []
+
+    if os.path.exists(folder):
+
+        for filename in os.listdir(folder):
+
+            if filename.lower().endswith(".pdf"):
+
+                file_path = os.path.join(
+                    folder, filename
+                )
+
+                pdf_text = read_pdf(file_path)
+
+                chunks = split_text(pdf_text)
+
+                all_chunks.extend(chunks)
+
+    return all_chunks
+
+
+documents = load_documents()
+
+
+# --------------------------------
+# 7. CREATE FAISS VECTOR DATABASE
+# --------------------------------
+
+@st.cache_resource
+def create_vector_database(_model, docs):
+
+    if not docs:
+        return None
+
+    embeddings = _model.encode(
+        docs,
+        convert_to_numpy=True
     )
 
-    documents = extract_pdf_text()
+    embeddings = embeddings.astype("float32")
 
-    chunks = create_chunks(documents)
-
-    if not chunks:
-        return embedding_model, None, []
-
-    texts = [chunk["text"] for chunk in chunks]
-
-    embeddings = embedding_model.encode(
-        texts,
-        convert_to_numpy=True,
-        normalize_embeddings=True
-    ).astype("float32")
+    faiss.normalize_L2(embeddings)
 
     dimension = embeddings.shape[1]
 
@@ -130,49 +162,61 @@ def create_vector_database():
 
     index.add(embeddings)
 
-    return embedding_model, index, chunks
+    return index
 
 
-# ---------------- RAG ANSWER GENERATION ----------------
+vector_index = create_vector_database(
+    embedding_model,
+    documents
+)
 
-def get_answer(question, embedding_model, index, chunks, tokenizer, llm):
 
-    query_embedding = embedding_model.encode(
+# --------------------------------
+# 8. RETRIEVE RELEVANT INFORMATION
+# --------------------------------
+
+def retrieve_information(question):
+
+    if vector_index is None:
+        return ""
+
+    question_embedding = embedding_model.encode(
         [question],
-        convert_to_numpy=True,
-        normalize_embeddings=True
+        convert_to_numpy=True
     ).astype("float32")
 
-    distances, indices = index.search(query_embedding, 3)
+    faiss.normalize_L2(question_embedding)
 
-    context = ""
-    sources = []
+    scores, indices = vector_index.search(
+        question_embedding,
+        k=min(3, len(documents))
+    )
+
+    relevant_text = []
 
     for idx in indices[0]:
 
-        if idx == -1:
-            continue
+        if idx >= 0:
+            relevant_text.append(documents[idx])
 
-        chunk = chunks[idx]
+    return "\n".join(relevant_text)
 
-        context += chunk["text"] + "\n\n"
 
-        sources.append(
-            f'{chunk["source"]}, Page {chunk["page"]}'
-        )
+# --------------------------------
+# 9. GENERATE AI RESPONSE
+# --------------------------------
 
-    if not context.strip():
-        return "The medical documents do not contain relevant information for this question."
+def generate_answer(question, context):
 
     prompt = f"""
-    Answer the question using only the medical context below.
+    You are a thyroid health information assistant.
 
-    If the answer is not present in the context, say:
-    "The provided documents do not contain enough information."
+    Answer the question using the provided medical context.
 
-    Do not invent medical values.
-    Do not diagnose diseases or prescribe medicines.
-    Explain medical information in simple language.
+    If the context does not contain enough information,
+    clearly say that you do not have enough information.
+
+    Do not provide a medical diagnosis or prescribe medicines.
 
     Medical Context:
     {context}
@@ -186,13 +230,13 @@ def get_answer(question, embedding_model, index, chunks, tokenizer, llm):
     inputs = tokenizer(
         prompt,
         return_tensors="pt",
-        truncation=True,
-        max_length=512
+        max_length=512,
+        truncation=True
     )
 
-    with torch.inference_mode():
+    with torch.no_grad():
 
-        outputs = llm.generate(
+        outputs = generation_model.generate(
             **inputs,
             max_new_tokens=150,
             num_beams=2
@@ -203,58 +247,70 @@ def get_answer(question, embedding_model, index, chunks, tokenizer, llm):
         skip_special_tokens=True
     )
 
-    answer += "\n\nSources:\n"
-
-    answer += "\n".join(
-        f"- {source}" for source in sorted(set(sources))
-    )
-
-    answer += "\n\nEducational information only. Please consult a qualified clinician."
-
     return answer
 
 
-# ---------------- INITIALIZE APPLICATION ----------------
+# --------------------------------
+# 10. PATIENT REPORT UPLOAD
+# --------------------------------
 
-@st.cache_resource
-def initialize_rag():
+st.header("📄 Upload Your Thyroid Report")
 
-    embedding_model, index, chunks = create_vector_database()
+uploaded_file = st.file_uploader(
+    "Upload your thyroid report (PDF)",
+    type=["pdf"]
+)
 
-    tokenizer, llm = load_models()[1:]
+report_text = ""
 
-    return embedding_model, index, chunks, tokenizer, llm
+if uploaded_file is not None:
+
+    try:
+
+        reader = PdfReader(uploaded_file)
+
+        for page in reader.pages:
+
+            page_text = page.extract_text()
+
+            if page_text:
+                report_text += page_text + "\n"
+
+        st.success("Thyroid report uploaded successfully!")
+
+        with st.expander("View extracted report text"):
+            st.write(report_text)
+
+    except Exception as e:
+        st.error(f"Unable to read PDF: {e}")
 
 
-with st.spinner("Loading medical knowledge and AI models..."):
+# --------------------------------
+# 11. CHATBOT INTERFACE
+# --------------------------------
 
-    embedding_model, index, chunks, tokenizer, llm = initialize_rag()
+st.divider()
 
-
-if index is None:
-
-    st.warning(
-        "No readable medical PDFs found. "
-        "Please add trusted PDF documents inside the medical_docs folder."
-    )
-
-else:
-
-    st.success(f"Medical knowledge loaded: {len(chunks)} text chunks")
-
-
-# ---------------- CHAT INTERFACE ----------------
+st.header("💬 Ask Your Thyroid Questions")
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
+
+# Display previous messages
+
 for message in st.session_state.messages:
 
     with st.chat_message(message["role"]):
-        st.markdown(message["content"])
+        st.write(message["content"])
 
 
-question = st.chat_input("Ask your thyroid-related question...")
+# User input
+
+question = st.chat_input(
+    "Ask something about thyroid..."
+)
+
 
 if question:
 
@@ -264,85 +320,70 @@ if question:
     })
 
     with st.chat_message("user"):
-        st.markdown(question)
+        st.write(question)
 
     with st.chat_message("assistant"):
 
-        if index is None:
+        with st.spinner("Generating answer..."):
 
-            answer = "Please add trusted thyroid medical PDFs to the medical_docs folder first."
+            context = retrieve_information(question)
 
-        else:
+            # Add uploaded patient report when available
 
-            with st.spinner("Searching medical documents..."):
+            if report_text:
+                context += "\nPatient Report:\n" + report_text[:3000]
 
-                answer = get_answer(
+            if context.strip():
+
+                answer = generate_answer(
                     question,
-                    embedding_model,
-                    index,
-                    chunks,
-                    tokenizer,
-                    llm
+                    context
                 )
 
-        st.markdown(answer)
+            else:
+
+                answer = (
+                    "No thyroid reference documents were found. "
+                    "Please add medical PDF documents to the "
+                    "medical_docs folder."
+                )
+
+            st.write(answer)
 
     st.session_state.messages.append({
         "role": "assistant",
         "content": answer
     })
 
-import streamlit as st
-import re
-from pypdf import PdfReader
 
-st.subheader("Upload Your Thyroid Blood Report")
+# --------------------------------
+# 12. SIDEBAR
+# --------------------------------
 
-uploaded_file = st.file_uploader(
-    "Upload your thyroid report",
-    type=["pdf"]
-)
+with st.sidebar:
 
-if uploaded_file is not None:
+    st.title("🦋 Thyroid Care AI")
 
-    pdf_reader = PdfReader(uploaded_file)
+    st.write("Your thyroid health companion.")
 
-    report_text = ""
+    st.divider()
 
-    for page in pdf_reader.pages:
-        report_text += page.extract_text() or ""
+    st.write("Features:")
 
-    st.success("PDF uploaded successfully!")
+    st.write("✔ Medical PDF Knowledge Base")
+    st.write("✔ AI-Powered Chatbot")
+    st.write("✔ FAISS Document Retrieval")
+    st.write("✔ Thyroid Report Upload")
 
-    # Extract thyroid test values
-    test_names = ["TSH", "FT3", "FT4", "T3", "T4"]
+    st.divider()
 
-    results = {}
+    if st.button("Clear Chat"):
 
-    for test in test_names:
+        st.session_state.messages = []
 
-        pattern = (
-            r"\b" + test +
-            r"\b\s*[:\-]?\s*"
-            r"([0-9]+(?:\.[0-9]+)?)"
-        )
+        st.rerun()
 
-        match = re.search(
-            pattern,
-            report_text,
-            re.IGNORECASE
-        )
-
-        if match:
-            results[test] = match.group(1)
-        else:
-            results[test] = "Not found"
-
-    st.subheader("Extracted Thyroid Values")
-
-    for test, value in results.items():
-        st.write(f"**{test}:** {value}")
-
-    with st.expander("View extracted PDF text"):
-        st.text(report_text)
-
+    st.caption(
+        "This chatbot provides educational information "
+        "and does not replace professional medical advice."
+    )
