@@ -41,6 +41,65 @@ if not api_key:
 
 client = OpenAI(api_key=api_key)
 
+# ---------------- NORMAL CHAT FEATURE ----------------
+
+st.markdown("---")
+st.subheader("💬 Normal AI Chat")
+
+if "normal_chat_history" not in st.session_state:
+    st.session_state.normal_chat_history = []
+
+# Display chat history
+for chat in st.session_state.normal_chat_history:
+    with st.chat_message(chat["role"]):
+        st.markdown(chat["content"])
+
+# User input
+normal_prompt = st.chat_input("Ask me anything...")
+
+if normal_prompt:
+
+    st.session_state.normal_chat_history.append({
+        "role": "user",
+        "content": normal_prompt
+    })
+
+    with st.chat_message("user"):
+        st.markdown(normal_prompt)
+
+    with st.chat_message("assistant"):
+        with st.spinner("Thinking..."):
+
+            try:
+                response = client.responses.create(
+                    model="gpt-4.1-mini",
+                    instructions="You are a friendly AI assistant. Answer general questions naturally like ChatGPT. For thyroid-related questions, provide simple general medical information. Do not diagnose or prescribe medicines.",
+                    input=[
+                        {
+                            "role": chat["role"],
+                            "content": chat["content"]
+                        }
+                        for chat in st.session_state.normal_chat_history
+                    ]
+                )
+
+                answer = response.output_text
+
+            except Exception as e:
+                answer = f"Error: {str(e)}"
+
+            st.markdown(answer)
+
+    st.session_state.normal_chat_history.append({
+        "role": "assistant",
+        "content": answer
+    })
+
+# Clear normal chat
+if st.button("Clear Normal Chat"):
+    st.session_state.normal_chat_history = []
+    st.rerun()
+
 
 # ==========================================
 # 3. CHATBOT UI
