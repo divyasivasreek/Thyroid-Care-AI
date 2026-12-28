@@ -383,6 +383,35 @@ with st.sidebar:
 
         st.rerun()
 
+from openai import OpenAI
+import streamlit as st
+
+client = OpenAI(
+    api_key=st.secrets["OPENAI_API_KEY"]
+)
+
+def generate_answer(question, context):
+
+    response = client.responses.create(
+        model="gpt-5.5",
+        instructions="""
+        You are Thyroid Care AI.
+        Answer thyroid-related questions clearly.
+        Use the provided medical context.
+        Do not diagnose or prescribe medicines.
+        If information is insufficient, say so.
+        """,
+        input=f"""
+        Medical Context:
+        {context}
+
+        User Question:
+        {question}
+        """
+    )
+
+    return response.output_text
+
     st.caption(
         "This chatbot provides educational information "
         "and does not replace professional medical advice."
