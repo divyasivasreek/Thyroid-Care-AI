@@ -5,3 +5,4 @@ transformers==4.46.3
 torch
 faiss-cpu
 sentencepiece
+numpy
