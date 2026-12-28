@@ -262,7 +262,13 @@ def generate_answer(question, context, history):
         }
     ]
 
-    conversation.extend(history[-8:])
+    conversation.extend([
+    {
+        "role": msg["role"],
+        "content": msg["content"]
+    }
+    for msg in history[-8:]
+])
 
     conversation.append({
         "role": "user",
