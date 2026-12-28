@@ -291,4 +291,27 @@ if question:
         "role": "assistant",
         "content": answer
     })
+st.subheader("Upload Your Thyroid Blood Report")
 
+uploaded_file = st.file_uploader(
+    "Upload your blood report (PDF)",
+    type=["pdf"]
+)
+
+if uploaded_file is not None:
+    st.success("PDF uploaded successfully!")
+
+    from pypdf import PdfReader
+
+    pdf_reader = PdfReader(uploaded_file)
+
+    report_text = ""
+
+    for page in pdf_reader.pages:
+        report_text += page.extract_text() or ""
+
+    st.text_area(
+        "Extracted Report Content",
+        report_text,
+        height=250
+    )
