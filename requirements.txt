@@ -1,8 +1,6 @@
+
 streamlit
+openai
 pypdf
-sentence-transformers==3.3.1
-transformers==4.46.3
-torch
-faiss-cpu
-sentencepiece
+scikit-learn
 numpy
